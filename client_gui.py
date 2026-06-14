@@ -251,7 +251,7 @@ class ConnectFourGUI:
         self.status_var.set(f"Odosielam tah do stlpca {col}...")
 
     def on_network_message(self, msg: dict) -> None:
-        self.root.after(0, lambda: self._handle_message(msg))
+        self.root.after(0, lambda m=msg: self._handle_message(m))
 
     def _handle_message(self, msg: dict) -> None:
         msg_type = msg.get("type")

@@ -144,7 +144,11 @@ class GameServer:
                     {"type": "MOVE_INVALID", "message": "Stlpec musi byt cele cislo 0-6."},
                 )
                 return
-            self.handle_move(player, col)
+            # Tah spracuj mimo client_loop — inak vlakno caka na ACK
+            # a nemoze precitat ACK od toho isteho hraca (deadlock).
+            threading.Thread(
+                target=self.handle_move, args=(player, col), daemon=True
+            ).start()
             return
 
         self.send_to_player(
