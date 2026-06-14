@@ -2,6 +2,7 @@
 
 import argparse
 import socket
+import sys
 import threading
 import time
 from typing import Any
@@ -16,6 +17,16 @@ from game import (
     opponent,
 )
 from protocol import PLAYER_RED, PLAYER_YELLOW, decode_messages, encode_message
+
+
+def get_local_ip() -> str | None:
+    """Vrati lokalnu IP v sieti (pre pripojenie z ineho PC)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return None
 
 
 class ClientConnection:
@@ -175,12 +186,27 @@ class GameServer:
 
     def run(self) -> None:
         server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server_sock.bind((self.host, self.port))
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+        try:
+            server_sock.bind((self.host, self.port))
+        except OSError:
+            print(f"[CHYBA] Port {self.port} je obsadeny.")
+            print("Ukonci stary server (Ctrl+C v terminali) alebo spusti: python server.py --port 5556")
+            sys.exit(1)
+
         server_sock.listen(2)
 
-        print(f"[SERVER] Connect Four bezi na {self.host}:{self.port}")
+        local_ip = get_local_ip()
+        print(f"[SERVER] Connect Four bezi na porte {self.port}")
+        print("[SERVER] Pripojenie z toho isteho PC: 127.0.0.1")
+        if local_ip:
+            print(f"[SERVER] Pripojenie z ineho PC v sieti: {local_ip}")
         print("[SERVER] Cakam na 2 hracov...")
+        print("[SERVER] Tip: ak sa druhy PC nepripoji, povol port vo Windows Firewall")
 
         assignments = [(PLAYER_RED, "Cerveny (R)"), (PLAYER_YELLOW, "Zlty (Y)")]
 

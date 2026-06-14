@@ -1,6 +1,7 @@
 """Connect Four klient s Tkinter grafikou."""
 
 import argparse
+import socket
 import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -266,7 +267,9 @@ class ConnectFourGUI:
             player = msg.get("player")
             label = "Cerveny" if player == PLAYER_RED else "Zlty"
             self.player_var.set(f"Hras ako {label} ({player})")
-            self.status_var.set(msg.get("message", "Pripojeny."))
+            self.status_var.set(
+                f"{msg.get('message', 'Pripojeny.')} Caka sa na druheho hraca..."
+            )
             return
 
         if msg_type == "STATE":
@@ -311,8 +314,26 @@ class ConnectFourGUI:
         except ConnectionRefusedError:
             messagebox.showerror(
                 "Chyba pripojenia",
-                f"Nepodarilo sa pripojit na {self.host}:{self.port}.\n"
-                "Spusti najprv server: python server.py",
+                f"Server na {self.host}:{self.port} nebezi alebo odmieta spojenie.\n\n"
+                "Skontroluj:\n"
+                "1. Ci bezi python server.py\n"
+                "2. Ci mas spravnu IP (127.0.0.1 = rovnaky PC)\n"
+                "3. Ci port nie je obsadeny starym serverom",
+            )
+            self.root.destroy()
+            sys.exit(1)
+        except socket.timeout:
+            messagebox.showerror(
+                "Chyba pripojenia",
+                f"Server {self.host}:{self.port} neodpoveda (timeout).\n\n"
+                "Skontroluj IP adresu, firewall a ci server bezi.",
+            )
+            self.root.destroy()
+            sys.exit(1)
+        except OSError as exc:
+            messagebox.showerror(
+                "Chyba pripojenia",
+                f"Nepodarilo sa pripojit na {self.host}:{self.port}.\n\n{exc}",
             )
             self.root.destroy()
             sys.exit(1)

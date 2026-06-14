@@ -6,6 +6,7 @@ from typing import Callable
 
 from protocol import decode_messages, encode_message
 
+CONNECT_TIMEOUT = 10
 MessageHandler = Callable[[dict], None]
 
 
@@ -26,8 +27,11 @@ class NetworkClient:
 
     def connect(self) -> None:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.connect((self.host, self.port))
-
+        self.sock.settimeout(CONNECT_TIMEOUT)
+        try:
+            self.sock.connect((self.host, self.port))
+        finally:
+            self.sock.settimeout(None)
     def send(self, msg: dict) -> None:
         if self.sock:
             self.sock.sendall(encode_message(msg))
