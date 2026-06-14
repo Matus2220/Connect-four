@@ -42,6 +42,9 @@ class NetworkClient:
     def send_move(self, col: int) -> None:
         self.send({"type": "MOVE", "col": col})
 
+    def send_rematch(self) -> None:
+        self.send({"type": "REMATCH"})
+
     def can_move(self) -> bool:
         return (
             self.running

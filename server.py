@@ -56,6 +56,7 @@ class GameServer:
         self.msg_id = 0
         self.game_over = False
         self.winner: str | None = None
+        self.rematch_votes: set[str] = set()
         self.lock = threading.Lock()
 
     def next_msg_id(self) -> int:
@@ -140,6 +141,41 @@ class GameServer:
 
             self.broadcast_state({"last_move": {"player": player, "col": col, "row": row}})
 
+    def reset_game(self) -> None:
+        self.board = empty_board()
+        self.turn = PLAYER_RED
+        self.game_over = False
+        self.winner = None
+        self.rematch_votes.clear()
+        print("[SERVER] Nova hra zacina!")
+        self.broadcast_state({"message": "Nova hra! Cerveny zacina."})
+
+    def _broadcast_rematch_status(self) -> None:
+        msg = {
+            "type": "REMATCH_STATUS",
+            "votes": len(self.rematch_votes),
+            "needed": 2,
+        }
+        for client in self.clients.values():
+            client.send(msg)
+
+    def handle_rematch(self, player: str) -> None:
+        with self.lock:
+            if not self.game_over:
+                self.send_to_player(
+                    player,
+                    {"type": "ERROR", "message": "Hra este neskoncila."},
+                )
+                return
+
+            self.rematch_votes.add(player)
+            print(f"[REMATCH] Hrac {player} chce hrat znova ({len(self.rematch_votes)}/2)")
+
+            if len(self.rematch_votes) >= 2:
+                self.reset_game()
+            else:
+                self._broadcast_rematch_status()
+
     def on_client_message(self, player: str, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type")
 
@@ -159,6 +195,12 @@ class GameServer:
             # a nemoze precitat ACK od toho isteho hraca (deadlock).
             threading.Thread(
                 target=self.handle_move, args=(player, col), daemon=True
+            ).start()
+            return
+
+        if msg_type == "REMATCH":
+            threading.Thread(
+                target=self.handle_rematch, args=(player,), daemon=True
             ).start()
             return
 
@@ -239,12 +281,8 @@ class GameServer:
         self.broadcast_state({"message": "Hra zacala. Cerveny zacina."})
 
         try:
-            while not self.game_over:
+            while True:
                 time.sleep(0.2)
-            if self.winner:
-                print(f"[GAME OVER] Vyhral hrac {self.winner}!")
-            else:
-                print("[GAME OVER] Remiza!")
         except KeyboardInterrupt:
             print("\n[SERVER] Ukoncujem...")
         finally:

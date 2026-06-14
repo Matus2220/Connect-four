@@ -126,6 +126,7 @@ class ConnectFourGUI:
         self.status_var = tk.StringVar(value="Pripajam sa na server...")
         self.player_var = tk.StringVar(value="")
         self.cells: list[list[int]] = []
+        self.rematch_requested = False
 
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -187,6 +188,14 @@ class ConnectFourGUI:
             justify="left",
         )
         self.status_label.pack(anchor="w")
+
+        self.replay_btn = ttk.Button(
+            footer,
+            text="Hraj znova",
+            command=self.on_replay,
+            state="disabled",
+        )
+        self.replay_btn.pack(anchor="w", pady=(8, 0))
 
         tk.Label(
             footer,
@@ -251,6 +260,35 @@ class ConnectFourGUI:
         self.network.send_move(col)
         self.status_var.set(f"Odosielam tah do stlpca {col}...")
 
+    def on_replay(self) -> None:
+        if self.rematch_requested:
+            return
+        self.rematch_requested = True
+        self.replay_btn.config(state="disabled")
+        self.network.send_rematch()
+        self.status_var.set("Cakam na suhlas druheho hraca...")
+
+    def _show_game_over(self, winner: str | None) -> None:
+        if winner:
+            if winner == self.network.player:
+                self.status_var.set("Vyhral si!")
+            else:
+                name = "Cerveny" if winner == PLAYER_RED else "Zlty"
+                self.status_var.set(f"Prehral si. Vyhral {name}.")
+        else:
+            self.status_var.set("Remiza!")
+        self.replay_btn.config(state="normal")
+        self.rematch_requested = False
+
+    def _start_new_game(self) -> None:
+        self.rematch_requested = False
+        self.replay_btn.config(state="disabled")
+        if self.network.turn == self.network.player:
+            self.status_var.set("Nova hra! Si na rade — klikni na stlpec.")
+        else:
+            name = "Cerveny" if self.network.turn == PLAYER_RED else "Zlty"
+            self.status_var.set(f"Nova hra! Caka sa na hraca {name}...")
+
     def on_network_message(self, msg: dict) -> None:
         self.root.after(0, lambda m=msg: self._handle_message(m))
 
@@ -277,23 +315,28 @@ class ConnectFourGUI:
                 self._render_board(msg["board"])
 
             if msg.get("game_over"):
-                winner = msg.get("winner")
-                if winner:
-                    if winner == self.network.player:
-                        self.status_var.set("Vyhral si!")
-                        messagebox.showinfo("Koniec hry", "Vyhral si!")
-                    else:
-                        name = "Cerveny" if winner == PLAYER_RED else "Zlty"
-                        self.status_var.set(f"Prehral si. Vyhral {name}.")
-                        messagebox.showinfo("Koniec hry", f"Vyhral hrac {name}.")
-                else:
-                    self.status_var.set("Remiza!")
-                    messagebox.showinfo("Koniec hry", "Remiza!")
+                self._show_game_over(msg.get("winner"))
+            elif "Nova hra" in msg.get("message", ""):
+                self._start_new_game()
             elif self.network.turn == self.network.player:
+                self.rematch_requested = False
+                self.replay_btn.config(state="disabled")
                 self.status_var.set("Si na rade — klikni na stlpec.")
             else:
+                self.rematch_requested = False
+                self.replay_btn.config(state="disabled")
                 name = "Cerveny" if self.network.turn == PLAYER_RED else "Zlty"
                 self.status_var.set(f"Caka sa na hraca {name}...")
+            return
+
+        if msg_type == "REMATCH_STATUS":
+            votes = msg.get("votes", 0)
+            needed = msg.get("needed", 2)
+            if not self.rematch_requested:
+                self.replay_btn.config(state="normal")
+            self.status_var.set(
+                f"Hra skoncila. {votes}/{needed} hracov chce hrat znova — klikni 'Hraj znova'."
+            )
             return
 
         if msg_type == "MOVE_INVALID":
