@@ -1,0 +1,236 @@
+"""TCP server pre Connect Four s potvrdzovanim sprav (ACK)."""
+
+import argparse
+import socket
+import threading
+import time
+from typing import Any
+
+from game import (
+    board_to_display,
+    check_winner,
+    drop_disc,
+    empty_board,
+    is_board_full,
+    is_valid_move,
+    opponent,
+)
+from protocol import PLAYER_RED, PLAYER_YELLOW, decode_messages, encode_message
+
+
+class ClientConnection:
+    def __init__(self, sock: socket.socket, addr: tuple[str, int], player: str):
+        self.sock = sock
+        self.addr = addr
+        self.player = player
+        self.buffer = b""
+        self.lock = threading.Lock()
+        self.pending_acks: dict[int, dict[str, Any]] = {}
+
+    def send(self, msg: dict[str, Any]) -> None:
+        with self.lock:
+            self.sock.sendall(encode_message(msg))
+
+    def track_pending(self, msg_id: int, payload: dict[str, Any]) -> None:
+        self.pending_acks[msg_id] = payload
+
+
+class GameServer:
+    def __init__(self, host: str, port: int):
+        self.host = host
+        self.port = port
+        self.board = empty_board()
+        self.turn = PLAYER_RED
+        self.clients: dict[str, ClientConnection] = {}
+        self.msg_id = 0
+        self.game_over = False
+        self.winner: str | None = None
+        self.lock = threading.Lock()
+
+    def next_msg_id(self) -> int:
+        self.msg_id += 1
+        return self.msg_id
+
+    def broadcast_state(self, extra: dict[str, Any] | None = None) -> None:
+        """Posle STATE obom hracom a caka na ACK od kazdeho."""
+        msg_id = self.next_msg_id()
+        payload: dict[str, Any] = {
+            "type": "STATE",
+            "msg_id": msg_id,
+            "board": self.board,
+            "turn": self.turn,
+            "game_over": self.game_over,
+            "winner": self.winner,
+        }
+        if extra:
+            payload.update(extra)
+
+        for client in self.clients.values():
+            client.track_pending(msg_id, payload)
+            client.send(payload)
+
+        self._wait_for_acks(msg_id)
+
+    def send_to_player(self, player: str, msg: dict[str, Any], require_ack: bool = False) -> None:
+        client = self.clients[player]
+        if require_ack and "msg_id" in msg:
+            client.track_pending(msg["msg_id"], msg)
+        client.send(msg)
+        if require_ack and "msg_id" in msg:
+            self._wait_for_acks(msg["msg_id"], players=[player])
+
+    def _wait_for_acks(self, msg_id: int, players: list[str] | None = None) -> None:
+        targets = players or list(self.clients.keys())
+        for player in targets:
+            client = self.clients[player]
+            while msg_id in client.pending_acks:
+                time.sleep(0.02)
+
+    def handle_ack(self, player: str, ack_msg_id: int) -> None:
+        client = self.clients.get(player)
+        if client and ack_msg_id in client.pending_acks:
+            del client.pending_acks[ack_msg_id]
+            print(f"[ACK] Hrac {player} potvrdil spravu #{ack_msg_id}")
+
+    def handle_move(self, player: str, col: int) -> None:
+        with self.lock:
+            if self.game_over:
+                self.send_to_player(
+                    player,
+                    {"type": "ERROR", "message": "Hra uz skoncila."},
+                )
+                return
+
+            if player != self.turn:
+                self.send_to_player(
+                    player,
+                    {"type": "MOVE_INVALID", "message": "Nie si na rade."},
+                )
+                return
+
+            if not is_valid_move(self.board, col):
+                self.send_to_player(
+                    player,
+                    {"type": "MOVE_INVALID", "message": f"Stlpec {col} je plny alebo neplatny."},
+                )
+                return
+
+            row = drop_disc(self.board, col, player)
+            print(f"[MOVE] Hrac {player} -> stlpec {col}, riadok {row}")
+
+            if check_winner(self.board, player):
+                self.game_over = True
+                self.winner = player
+            elif is_board_full(self.board):
+                self.game_over = True
+                self.winner = None
+            else:
+                self.turn = opponent(player)
+
+            self.broadcast_state({"last_move": {"player": player, "col": col, "row": row}})
+
+    def on_client_message(self, player: str, msg: dict[str, Any]) -> None:
+        msg_type = msg.get("type")
+
+        if msg_type == "ACK":
+            self.handle_ack(player, msg.get("msg_id"))
+            return
+
+        if msg_type == "MOVE":
+            col = msg.get("col")
+            if not isinstance(col, int):
+                self.send_to_player(
+                    player,
+                    {"type": "MOVE_INVALID", "message": "Stlpec musi byt cele cislo 0-6."},
+                )
+                return
+            self.handle_move(player, col)
+            return
+
+        self.send_to_player(
+            player,
+            {"type": "ERROR", "message": f"Neznama sprava: {msg_type}"},
+        )
+
+    def client_loop(self, client: ClientConnection) -> None:
+        player = client.player
+        try:
+            while True:
+                data = client.sock.recv(4096)
+                if not data:
+                    break
+                client.buffer += data
+                messages, client.buffer = decode_messages(client.buffer)
+                for msg in messages:
+                    self.on_client_message(player, msg)
+        except ConnectionResetError:
+            pass
+        finally:
+            print(f"[DISCONNECT] Hrac {player} ({client.addr})")
+            client.sock.close()
+
+    def run(self) -> None:
+        server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server_sock.bind((self.host, self.port))
+        server_sock.listen(2)
+
+        print(f"[SERVER] Connect Four bezi na {self.host}:{self.port}")
+        print("[SERVER] Cakam na 2 hracov...")
+
+        assignments = [(PLAYER_RED, "Cerveny (R)"), (PLAYER_YELLOW, "Zlty (Y)")]
+
+        for player, label in assignments:
+            conn, addr = server_sock.accept()
+            client = ClientConnection(conn, addr, player)
+            self.clients[player] = client
+            welcome_id = self.next_msg_id()
+            welcome = {
+                "type": "WELCOME",
+                "msg_id": welcome_id,
+                "player": player,
+                "label": label,
+                "message": f"Vitaj! Hras ako {label}.",
+            }
+            client.track_pending(welcome_id, welcome)
+            client.send(welcome)
+            threading.Thread(
+                target=self.client_loop, args=(client,), daemon=True
+            ).start()
+            print(f"[CONNECT] {label} pripojeny z {addr}")
+
+        # Pockame na ACK welcome sprav
+        for client in self.clients.values():
+            while client.pending_acks:
+                time.sleep(0.05)
+
+        print("[SERVER] Oba hraci pripojeni. Hra zacina!")
+        print(board_to_display(self.board))
+        self.broadcast_state({"message": "Hra zacala. Cerveny zacina."})
+
+        try:
+            while not self.game_over:
+                time.sleep(0.2)
+            if self.winner:
+                print(f"[GAME OVER] Vyhral hrac {self.winner}!")
+            else:
+                print("[GAME OVER] Remiza!")
+        except KeyboardInterrupt:
+            print("\n[SERVER] Ukoncujem...")
+        finally:
+            server_sock.close()
+            for client in self.clients.values():
+                client.sock.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Connect Four TCP server")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind adresa")
+    parser.add_argument("--port", type=int, default=5555, help="TCP port")
+    args = parser.parse_args()
+
+    GameServer(args.host, args.port).run()
+
+
+if __name__ == "__main__":
+    main()
