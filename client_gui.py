@@ -3,7 +3,7 @@
 import argparse
 import sys
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 from network_client import NetworkClient
 from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, ROWS
@@ -11,6 +11,7 @@ from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, ROWS
 CELL = 64
 PADDING = 16
 HOLE = 52
+DEFAULT_PORT = 5555
 
 COLOR_BOARD = "#1B4F8A"
 COLOR_BOARD_DARK = "#153E6E"
@@ -21,6 +22,93 @@ COLOR_YELLOW_DARK = "#D4AC0D"
 COLOR_EMPTY = "#0D2B4E"
 COLOR_TEXT = "#FFFFFF"
 COLOR_PANEL = "#F4F6F8"
+
+
+def ask_server_address(
+    default_host: str = "127.0.0.1", default_port: int = DEFAULT_PORT
+) -> tuple[str, int] | None:
+    """Zobrazi dialog na zadanie IP a portu servera."""
+    root = tk.Tk()
+    root.title("Pripojenie na server")
+    root.configure(bg=COLOR_PANEL)
+    root.resizable(False, False)
+
+    host_var = tk.StringVar(value=default_host)
+    port_var = tk.StringVar(value=str(default_port))
+    result: list[tuple[str, int]] = []
+
+    frame = tk.Frame(root, bg=COLOR_PANEL, padx=24, pady=20)
+    frame.pack()
+
+    tk.Label(
+        frame,
+        text="Connect Four",
+        font=("Segoe UI", 16, "bold"),
+        bg=COLOR_PANEL,
+        fg="#1B2838",
+    ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+
+    tk.Label(
+        frame,
+        text="Zadaj IP adresu servera",
+        font=("Segoe UI", 10),
+        bg=COLOR_PANEL,
+        fg="#5C6B7A",
+    ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 12))
+
+    tk.Label(frame, text="IP servera:", bg=COLOR_PANEL, font=("Segoe UI", 10)).grid(
+        row=2, column=0, sticky="w", pady=4
+    )
+    host_entry = ttk.Entry(frame, textvariable=host_var, width=22, font=("Segoe UI", 10))
+    host_entry.grid(row=2, column=1, sticky="w", pady=4, padx=(8, 0))
+
+    tk.Label(frame, text="Port:", bg=COLOR_PANEL, font=("Segoe UI", 10)).grid(
+        row=3, column=0, sticky="w", pady=4
+    )
+    port_entry = ttk.Entry(frame, textvariable=port_var, width=22, font=("Segoe UI", 10))
+    port_entry.grid(row=3, column=1, sticky="w", pady=4, padx=(8, 0))
+
+    tk.Label(
+        frame,
+        text="Lokalne: 127.0.0.1  |  Iny PC: IP servera (napr. 192.168.1.50)",
+        font=("Segoe UI", 8),
+        bg=COLOR_PANEL,
+        fg="#7B8A99",
+    ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 16))
+
+    btn_frame = tk.Frame(frame, bg=COLOR_PANEL)
+    btn_frame.grid(row=5, column=0, columnspan=2, sticky="e")
+
+    def on_connect() -> None:
+        host = host_var.get().strip()
+        port_str = port_var.get().strip()
+        if not host:
+            messagebox.showwarning("Chyba", "Zadaj IP adresu servera.", parent=root)
+            return
+        try:
+            port = int(port_str)
+            if not (1 <= port <= 65535):
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Chyba", "Port musi byt cele cislo 1-65535.", parent=root)
+            return
+        result.append((host, port))
+        root.destroy()
+
+    def on_cancel() -> None:
+        root.destroy()
+
+    ttk.Button(btn_frame, text="Zrusit", command=on_cancel).pack(side="left", padx=(0, 8))
+    ttk.Button(btn_frame, text="Pripojit", command=on_connect).pack(side="left")
+
+    root.protocol("WM_DELETE_WINDOW", on_cancel)
+    host_entry.focus_set()
+    root.bind("<Return>", lambda _: on_connect())
+    root.update_idletasks()
+    root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
+    root.mainloop()
+
+    return result[0] if result else None
 
 
 class ConnectFourGUI:
@@ -234,11 +322,16 @@ class ConnectFourGUI:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Connect Four GUI klient")
-    parser.add_argument("--host", default="127.0.0.1", help="Adresa servera")
-    parser.add_argument("--port", type=int, default=5555, help="TCP port")
+    parser.add_argument("--host", default="127.0.0.1", help="Predvolena IP servera")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Predvoleny port")
     args = parser.parse_args()
 
-    ConnectFourGUI(args.host, args.port).run()
+    address = ask_server_address(args.host, args.port)
+    if address is None:
+        sys.exit(0)
+
+    host, port = address
+    ConnectFourGUI(host, port).run()
 
 
 if __name__ == "__main__":

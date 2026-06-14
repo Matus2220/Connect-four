@@ -7,10 +7,6 @@ def empty_board() -> list[list[str]]:
     return [[EMPTY for _ in range(COLS)] for _ in range(ROWS)]
 
 
-def board_from_lists(rows: list[list[str]]) -> list[list[str]]:
-    return [list(row) for row in rows]
-
-
 def drop_disc(board: list[list[str]], col: int, player: str) -> int | None:
     """Pusti disk do stlpca. Vrati riadok kam padol, alebo None ak je plny."""
     if col < 0 or col >= COLS:

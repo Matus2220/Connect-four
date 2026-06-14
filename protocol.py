@@ -1,7 +1,6 @@
 """Spolocny protokol pre Connect Four TCP hru."""
 
 import json
-from dataclasses import dataclass
 from typing import Any
 
 ROWS = 6
@@ -26,10 +25,3 @@ def decode_messages(buffer: bytes) -> tuple[list[dict[str, Any]], bytes]:
             continue
         messages.append(json.loads(line.decode("utf-8")))
     return messages, buffer
-
-
-@dataclass
-class PendingMessage:
-    msg_id: int
-    payload: dict[str, Any]
-    recipient: Any  # socket wrapper
