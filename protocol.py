@@ -9,6 +9,7 @@ WIN_LENGTH = 4
 
 PLAYER_RED = "R"
 PLAYER_YELLOW = "Y"
+PREFERRED_ANY = "any"
 EMPTY = " "
 
 

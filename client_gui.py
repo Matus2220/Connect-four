@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from network_client import NetworkClient
-from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, ROWS
+from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, PREFERRED_ANY, ROWS
 
 CELL = 64
 PADDING = 16
@@ -27,8 +27,8 @@ COLOR_PANEL = "#F4F6F8"
 
 def ask_server_address(
     default_host: str = "127.0.0.1", default_port: int = DEFAULT_PORT
-) -> tuple[str, int] | None:
-    """Zobrazi dialog na zadanie IP a portu servera."""
+) -> tuple[str, int, str] | None:
+    """Zobrazi dialog na zadanie IP, portu a preferovanej farby."""
     root = tk.Tk()
     root.title("Pripojenie na server")
     root.configure(bg=COLOR_PANEL)
@@ -36,7 +36,8 @@ def ask_server_address(
 
     host_var = tk.StringVar(value=default_host)
     port_var = tk.StringVar(value=str(default_port))
-    result: list[tuple[str, int]] = []
+    color_var = tk.StringVar(value=PLAYER_RED)
+    result: list[tuple[str, int, str]] = []
 
     frame = tk.Frame(root, bg=COLOR_PANEL, padx=24, pady=20)
     frame.pack()
@@ -51,7 +52,7 @@ def ask_server_address(
 
     tk.Label(
         frame,
-        text="Zadaj IP adresu servera",
+        text="Zadaj IP adresu servera a vyber farbu",
         font=("Segoe UI", 10),
         bg=COLOR_PANEL,
         fg="#5C6B7A",
@@ -69,16 +70,90 @@ def ask_server_address(
     port_entry = ttk.Entry(frame, textvariable=port_var, width=22, font=("Segoe UI", 10))
     port_entry.grid(row=3, column=1, sticky="w", pady=4, padx=(8, 0))
 
+    tk.Label(frame, text="Tvoja farba:", bg=COLOR_PANEL, font=("Segoe UI", 10)).grid(
+        row=4, column=0, sticky="nw", pady=(8, 4)
+    )
+
+    color_frame = tk.Frame(frame, bg=COLOR_PANEL)
+    color_frame.grid(row=4, column=1, sticky="w", pady=(8, 4), padx=(8, 0))
+
+    color_options = [
+        (PLAYER_RED, "Cervena", COLOR_RED, COLOR_RED_DARK),
+        (PLAYER_YELLOW, "Zlta", COLOR_YELLOW, COLOR_YELLOW_DARK),
+        (PREFERRED_ANY, "Prva volna", "#BDC3C7", "#95A5A6"),
+    ]
+
+    swatch_size = 28
+    swatch_widgets: list[tk.Canvas] = []
+
+    def update_selection(*_args: object) -> None:
+        selected = color_var.get()
+        for swatch, (value, _label, _fill, _outline) in zip(swatch_widgets, color_options):
+            swatch.delete("ring")
+            if selected == value:
+                swatch.create_oval(
+                    1,
+                    1,
+                    swatch_size - 1,
+                    swatch_size - 1,
+                    outline="#1B2838",
+                    width=2,
+                    tags="ring",
+                )
+
+    for idx, (value, label, fill, outline) in enumerate(color_options):
+        option = tk.Frame(color_frame, bg=COLOR_PANEL)
+        option.grid(row=0, column=idx, padx=(0, 12 if idx < 2 else 0))
+
+        swatch = tk.Canvas(
+            option,
+            width=swatch_size,
+            height=swatch_size,
+            bg=COLOR_PANEL,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        swatch.pack()
+        swatch_widgets.append(swatch)
+        pad = 3
+        disc = swatch.create_oval(
+            pad,
+            pad,
+            swatch_size - pad,
+            swatch_size - pad,
+            fill=fill,
+            outline=outline,
+            width=2,
+        )
+
+        def on_swatch_click(_event: tk.Event, v: str = value) -> None:
+            color_var.set(v)
+
+        swatch.bind("<Button-1>", on_swatch_click)
+        swatch.tag_bind(disc, "<Button-1>", on_swatch_click)
+
+        tk.Radiobutton(
+            option,
+            text=label,
+            variable=color_var,
+            value=value,
+            bg=COLOR_PANEL,
+            font=("Segoe UI", 9),
+            activebackground=COLOR_PANEL,
+        ).pack(pady=(2, 0))
+
+    color_var.trace_add("write", update_selection)
+
     tk.Label(
         frame,
         text="Lokalne: 127.0.0.1  |  Iny PC: IP servera (napr. 192.168.1.50)",
         font=("Segoe UI", 8),
         bg=COLOR_PANEL,
         fg="#7B8A99",
-    ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 16))
+    ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(8, 16))
 
     btn_frame = tk.Frame(frame, bg=COLOR_PANEL)
-    btn_frame.grid(row=5, column=0, columnspan=2, sticky="e")
+    btn_frame.grid(row=6, column=0, columnspan=2, sticky="e")
 
     def on_connect() -> None:
         host = host_var.get().strip()
@@ -93,7 +168,7 @@ def ask_server_address(
         except ValueError:
             messagebox.showwarning("Chyba", "Port musi byt cele cislo 1-65535.", parent=root)
             return
-        result.append((host, port))
+        result.append((host, port, color_var.get()))
         root.destroy()
 
     def on_cancel() -> None:
@@ -106,6 +181,7 @@ def ask_server_address(
     host_entry.focus_set()
     root.bind("<Return>", lambda _: on_connect())
     root.update_idletasks()
+    update_selection()
     root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
     root.mainloop()
 
@@ -113,10 +189,12 @@ def ask_server_address(
 
 
 class ConnectFourGUI:
-    def __init__(self, host: str, port: int):
+    def __init__(self, host: str, port: int, preferred_color: str = PREFERRED_ANY):
         self.host = host
         self.port = port
-        self.network = NetworkClient(host, port, self.on_network_message)
+        self.network = NetworkClient(
+            host, port, self.on_network_message, preferred_color=preferred_color
+        )
 
         self.root = tk.Tk()
         self.root.title("Connect Four — 4 v rade")
@@ -394,8 +472,8 @@ def main() -> None:
     if address is None:
         sys.exit(0)
 
-    host, port = address
-    ConnectFourGUI(host, port).run()
+    host, port, preferred_color = address
+    ConnectFourGUI(host, port, preferred_color).run()
 
 
 if __name__ == "__main__":

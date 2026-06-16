@@ -4,17 +4,24 @@ import socket
 import threading
 from typing import Callable
 
-from protocol import decode_messages, encode_message
+from protocol import PREFERRED_ANY, decode_messages, encode_message
 
 CONNECT_TIMEOUT = 10
 MessageHandler = Callable[[dict], None]
 
 
 class NetworkClient:
-    def __init__(self, host: str, port: int, on_message: MessageHandler):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        on_message: MessageHandler,
+        preferred_color: str = PREFERRED_ANY,
+    ):
         self.host = host
         self.port = port
         self.on_message = on_message
+        self.preferred_color = preferred_color
         self.sock: socket.socket | None = None
         self.buffer = b""
         self.player: str | None = None
@@ -90,6 +97,7 @@ class NetworkClient:
 
     def start(self) -> None:
         self.connect()
+        self.send({"type": "JOIN", "preferred_color": self.preferred_color})
         threading.Thread(target=self.receiver_loop, daemon=True).start()
 
     def close(self) -> None:

@@ -16,7 +16,13 @@ from game import (
     is_valid_move,
     opponent,
 )
-from protocol import PLAYER_RED, PLAYER_YELLOW, decode_messages, encode_message
+from protocol import (
+    PLAYER_RED,
+    PLAYER_YELLOW,
+    PREFERRED_ANY,
+    decode_messages,
+    encode_message,
+)
 
 
 def get_local_ip() -> str | None:
@@ -27,6 +33,45 @@ def get_local_ip() -> str | None:
             return s.getsockname()[0]
     except OSError:
         return None
+
+
+PLAYER_LABELS = {
+    PLAYER_RED: "Cerveny (R)",
+    PLAYER_YELLOW: "Zlty (Y)",
+}
+
+JOIN_TIMEOUT = 30
+
+
+def read_join_message(sock: socket.socket) -> str:
+    """Precita JOIN spravu od klienta hned po TCP pripojeni."""
+    buffer = b""
+    sock.settimeout(JOIN_TIMEOUT)
+    try:
+        while True:
+            messages, buffer = decode_messages(buffer)
+            for msg in messages:
+                if msg.get("type") == "JOIN":
+                    preferred = msg.get("preferred_color", PREFERRED_ANY)
+                    if preferred in (PLAYER_RED, PLAYER_YELLOW, PREFERRED_ANY):
+                        return preferred
+                    return PREFERRED_ANY
+            data = sock.recv(4096)
+            if not data:
+                raise ConnectionError("Klient sa odpojil pred odoslanim JOIN.")
+            buffer += data
+    finally:
+        sock.settimeout(None)
+
+
+def assign_player_color(preferred: str, taken: set[str]) -> str:
+    """Priradi farbu podla preferencie a uz obsadenych farieb."""
+    available = {PLAYER_RED, PLAYER_YELLOW} - taken
+    if preferred in available:
+        return preferred
+    if preferred == PREFERRED_ANY:
+        return PLAYER_RED if PLAYER_RED in available else PLAYER_YELLOW
+    return PLAYER_YELLOW if PLAYER_RED in taken else PLAYER_RED
 
 
 class ClientConnection:
@@ -204,6 +249,13 @@ class GameServer:
             ).start()
             return
 
+        if msg_type == "JOIN":
+            self.send_to_player(
+                player,
+                {"type": "ERROR", "message": "JOIN sa posiela len pri pripojeni."},
+            )
+            return
+
         self.send_to_player(
             player,
             {"type": "ERROR", "message": f"Neznama sprava: {msg_type}"},
@@ -250,19 +302,36 @@ class GameServer:
         print("[SERVER] Cakam na 2 hracov...")
         print("[SERVER] Tip: ak sa druhy PC nepripoji, povol port vo Windows Firewall")
 
-        assignments = [(PLAYER_RED, "Cerveny (R)"), (PLAYER_YELLOW, "Zlty (Y)")]
+        taken: set[str] = set()
 
-        for player, label in assignments:
+        while len(self.clients) < 2:
             conn, addr = server_sock.accept()
+            try:
+                preferred = read_join_message(conn)
+            except (ConnectionError, OSError, TimeoutError) as exc:
+                print(f"[CHYBA] Klient z {addr} sa neprihlasil: {exc}")
+                conn.close()
+                continue
+
+            player = assign_player_color(preferred, taken)
+            taken.add(player)
+            label = PLAYER_LABELS[player]
             client = ClientConnection(conn, addr, player)
             self.clients[player] = client
+
+            if preferred not in (PREFERRED_ANY, player):
+                wanted = PLAYER_LABELS.get(preferred, preferred)
+                welcome_msg = f"Farba {wanted} je obsadena. Hras ako {label}."
+            else:
+                welcome_msg = f"Vitaj! Hras ako {label}."
+
             welcome_id = self.next_msg_id()
             welcome = {
                 "type": "WELCOME",
                 "msg_id": welcome_id,
                 "player": player,
                 "label": label,
-                "message": f"Vitaj! Hras ako {label}.",
+                "message": welcome_msg,
             }
             client.track_pending(welcome_id, welcome)
             client.send(welcome)
@@ -270,6 +339,13 @@ class GameServer:
                 target=self.client_loop, args=(client,), daemon=True
             ).start()
             print(f"[CONNECT] {label} pripojeny z {addr}")
+
+        if len(self.clients) < 2:
+            print("[CHYBA] Nepodarilo sa pripojit oboch hracov.")
+            server_sock.close()
+            for client in self.clients.values():
+                client.sock.close()
+            sys.exit(1)
 
         # Pockame na ACK welcome sprav
         for client in self.clients.values():
