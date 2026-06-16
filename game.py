@@ -1,6 +1,6 @@
 """Herna logika Connect Four (4 v rade)."""
 
-from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, ROWS, WIN_LENGTH
+from protocol import COLS, EMPTY, OPPONENT_MAP, PLAYER_RED, PLAYER_YELLOW, ROWS, WIN_LENGTH
 
 
 def empty_board() -> list[list[str]]:
@@ -52,7 +52,7 @@ def is_board_full(board: list[list[str]]) -> bool:
 
 
 def opponent(player: str) -> str:
-    return PLAYER_YELLOW if player == PLAYER_RED else PLAYER_RED
+    return OPPONENT_MAP.get(player, PLAYER_YELLOW)
 
 
 def board_to_display(board: list[list[str]]) -> str:

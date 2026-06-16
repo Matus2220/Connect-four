@@ -19,6 +19,11 @@ from game import (
 from protocol import (
     PLAYER_RED,
     PLAYER_YELLOW,
+    PLAYER_GREEN,
+    PLAYER_PURPLE,
+    PLAYER_BLUE,
+    PLAYER_ORANGE,
+    PLAYER_CYAN,
     PREFERRED_ANY,
     decode_messages,
     encode_message,
@@ -38,6 +43,11 @@ def get_local_ip() -> str | None:
 PLAYER_LABELS = {
     PLAYER_RED: "Cerveny (R)",
     PLAYER_YELLOW: "Zlty (Y)",
+    PLAYER_GREEN: "Zeleny (G)",
+    PLAYER_PURPLE: "Fialovy (P)",
+    PLAYER_BLUE: "Modry (B)",
+    PLAYER_ORANGE: "Oranzovy (O)",
+    PLAYER_CYAN: "Azurovy (C)",
 }
 
 JOIN_TIMEOUT = 30
@@ -53,7 +63,8 @@ def read_join_message(sock: socket.socket) -> str:
             for msg in messages:
                 if msg.get("type") == "JOIN":
                     preferred = msg.get("preferred_color", PREFERRED_ANY)
-                    if preferred in (PLAYER_RED, PLAYER_YELLOW, PREFERRED_ANY):
+                    valid_colors = {PLAYER_RED, PLAYER_YELLOW, PLAYER_GREEN, PLAYER_PURPLE, PLAYER_BLUE, PLAYER_ORANGE, PLAYER_CYAN, PREFERRED_ANY}
+                    if preferred in valid_colors:
                         return preferred
                     return PREFERRED_ANY
             data = sock.recv(4096)
@@ -66,12 +77,15 @@ def read_join_message(sock: socket.socket) -> str:
 
 def assign_player_color(preferred: str, taken: set[str]) -> str:
     """Priradi farbu podla preferencie a uz obsadenych farieb."""
-    available = {PLAYER_RED, PLAYER_YELLOW} - taken
+    all_colors = {PLAYER_RED, PLAYER_YELLOW, PLAYER_GREEN, PLAYER_PURPLE, PLAYER_BLUE, PLAYER_ORANGE, PLAYER_CYAN}
+    available = all_colors - taken
     if preferred in available:
         return preferred
-    if preferred == PREFERRED_ANY:
-        return PLAYER_RED if PLAYER_RED in available else PLAYER_YELLOW
-    return PLAYER_YELLOW if PLAYER_RED in taken else PLAYER_RED
+    if preferred == PREFERRED_ANY or preferred not in all_colors:
+        # Vrat prvú dostupnú farbu
+        return next(iter(available)) if available else PLAYER_RED
+    # Ak požadovaná farba nie je dostupná, vrat inú
+    return next(iter(available)) if available else PLAYER_RED
 
 
 class ClientConnection:
@@ -96,11 +110,13 @@ class GameServer:
         self.host = host
         self.port = port
         self.board = empty_board()
-        self.turn = PLAYER_RED
+        # Start with no fixed starting color; will pick from connected players
+        self.turn: str | None = None
         self.clients: dict[str, ClientConnection] = {}
         self.msg_id = 0
         self.game_over = False
         self.winner: str | None = None
+        self.scores: dict[str, int] = {}
         self.rematch_votes: set[str] = set()
         self.lock = threading.Lock()
 
@@ -118,6 +134,7 @@ class GameServer:
             "turn": self.turn,
             "game_over": self.game_over,
             "winner": self.winner,
+            "scores": self.scores,
         }
         if extra:
             payload.update(extra)
@@ -178,6 +195,8 @@ class GameServer:
             if check_winner(self.board, player):
                 self.game_over = True
                 self.winner = player
+                # Zvys skore vitaza
+                self.scores[player] = self.scores.get(player, 0) + 1
             elif is_board_full(self.board):
                 self.game_over = True
                 self.winner = None
@@ -188,12 +207,17 @@ class GameServer:
 
     def reset_game(self) -> None:
         self.board = empty_board()
-        self.turn = PLAYER_RED
+        # Vyber prveho hraca (poradie pripojenia) ako toho, kto zacne
+        if self.clients:
+            self.turn = next(iter(self.clients.keys()))
+        else:
+            self.turn = PLAYER_RED
         self.game_over = False
         self.winner = None
         self.rematch_votes.clear()
         print("[SERVER] Nova hra zacina!")
-        self.broadcast_state({"message": "Nova hra! Cerveny zacina."})
+        starter_label = PLAYER_LABELS.get(self.turn, "Hrac")
+        self.broadcast_state({"message": f"Nova hra! {starter_label} zacina."})
 
     def _broadcast_rematch_status(self) -> None:
         msg = {
@@ -354,7 +378,13 @@ class GameServer:
 
         print("[SERVER] Oba hraci pripojeni. Hra zacina!")
         print(board_to_display(self.board))
-        self.broadcast_state({"message": "Hra zacala. Cerveny zacina."})
+        # Inicializuj skore pre pripojene farby a vyber hraca, ktory zacne
+        for p in self.clients.keys():
+            self.scores.setdefault(p, 0)
+        if self.turn is None:
+            self.turn = next(iter(self.clients.keys()))
+        starter_label = PLAYER_LABELS.get(self.turn, "Hrac")
+        self.broadcast_state({"message": f"Hra zacala. {starter_label} zacina."})
 
         try:
             while True:

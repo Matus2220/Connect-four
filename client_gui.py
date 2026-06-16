@@ -7,12 +7,22 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from network_client import NetworkClient
-from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, PREFERRED_ANY, ROWS
+from protocol import COLS, EMPTY, PLAYER_RED, PLAYER_YELLOW, PLAYER_GREEN, PLAYER_PURPLE, PLAYER_BLUE, PLAYER_ORANGE, PLAYER_CYAN, PREFERRED_ANY, ROWS
 
 CELL = 64
 PADDING = 16
 HOLE = 52
 DEFAULT_PORT = 5555
+
+COLOR_NAMES = {
+    PLAYER_RED: "Cerveny",
+    PLAYER_YELLOW: "Zlty",
+    PLAYER_GREEN: "Zeleny",
+    PLAYER_PURPLE: "Fialovy",
+    PLAYER_BLUE: "Modry",
+    PLAYER_ORANGE: "Oranzovy",
+    PLAYER_CYAN: "Azurovy",
+}
 
 COLOR_BOARD = "#1B4F8A"
 COLOR_BOARD_DARK = "#153E6E"
@@ -20,6 +30,16 @@ COLOR_RED = "#E74C3C"
 COLOR_RED_DARK = "#C0392B"
 COLOR_YELLOW = "#F1C40F"
 COLOR_YELLOW_DARK = "#D4AC0D"
+COLOR_GREEN = "#27AE60"
+COLOR_GREEN_DARK = "#1E8449"
+COLOR_PURPLE = "#8E44AD"
+COLOR_PURPLE_DARK = "#6C3483"
+COLOR_BLUE = "#3498DB"
+COLOR_BLUE_DARK = "#2874A6"
+COLOR_ORANGE = "#E67E22"
+COLOR_ORANGE_DARK = "#CA6F1E"
+COLOR_CYAN = "#1ABC9C"
+COLOR_CYAN_DARK = "#16A085"
 COLOR_EMPTY = "#0D2B4E"
 COLOR_TEXT = "#FFFFFF"
 COLOR_PANEL = "#F4F6F8"
@@ -80,6 +100,11 @@ def ask_server_address(
     color_options = [
         (PLAYER_RED, "Cervena", COLOR_RED, COLOR_RED_DARK),
         (PLAYER_YELLOW, "Zlta", COLOR_YELLOW, COLOR_YELLOW_DARK),
+        (PLAYER_GREEN, "Zelena", COLOR_GREEN, COLOR_GREEN_DARK),
+        (PLAYER_PURPLE, "Fialova", COLOR_PURPLE, COLOR_PURPLE_DARK),
+        (PLAYER_BLUE, "Modra", COLOR_BLUE, COLOR_BLUE_DARK),
+        (PLAYER_ORANGE, "Oranzova", COLOR_ORANGE, COLOR_ORANGE_DARK),
+        (PLAYER_CYAN, "Azurova", COLOR_CYAN, COLOR_CYAN_DARK),
         (PREFERRED_ANY, "Prva volna", "#BDC3C7", "#95A5A6"),
     ]
 
@@ -103,7 +128,9 @@ def ask_server_address(
 
     for idx, (value, label, fill, outline) in enumerate(color_options):
         option = tk.Frame(color_frame, bg=COLOR_PANEL)
-        option.grid(row=0, column=idx, padx=(0, 12 if idx < 2 else 0))
+        row = idx // 4
+        col = idx % 4
+        option.grid(row=row, column=col, padx=(0, 12 if col < 3 else 0), pady=(4 if row > 0 else 0, 0))
 
         swatch = tk.Canvas(
             option,
@@ -203,6 +230,7 @@ class ConnectFourGUI:
 
         self.status_var = tk.StringVar(value="Pripajam sa na server...")
         self.player_var = tk.StringVar(value="")
+        self.score_var = tk.StringVar(value="")
         self.cells: list[list[int]] = []
         self.rematch_requested = False
 
@@ -228,6 +256,14 @@ class ConnectFourGUI:
             bg=COLOR_PANEL,
             fg="#5C6B7A",
         ).pack(anchor="w", pady=(4, 0))
+
+        tk.Label(
+            header,
+            textvariable=self.score_var,
+            font=("Segoe UI", 10),
+            bg=COLOR_PANEL,
+            fg="#5C6B7A",
+        ).pack(anchor="w", pady=(2, 0))
 
         board_w = COLS * CELL + PADDING * 2
         board_h = ROWS * CELL + PADDING * 2 + 36
@@ -309,9 +345,16 @@ class ConnectFourGUI:
             self.cells.append(row_ids)
 
     def _disc_color(self, player: str) -> tuple[str, str]:
-        if player == PLAYER_RED:
-            return COLOR_RED, COLOR_RED_DARK
-        return COLOR_YELLOW, COLOR_YELLOW_DARK
+        color_map = {
+            PLAYER_RED: (COLOR_RED, COLOR_RED_DARK),
+            PLAYER_YELLOW: (COLOR_YELLOW, COLOR_YELLOW_DARK),
+            PLAYER_GREEN: (COLOR_GREEN, COLOR_GREEN_DARK),
+            PLAYER_PURPLE: (COLOR_PURPLE, COLOR_PURPLE_DARK),
+            PLAYER_BLUE: (COLOR_BLUE, COLOR_BLUE_DARK),
+            PLAYER_ORANGE: (COLOR_ORANGE, COLOR_ORANGE_DARK),
+            PLAYER_CYAN: (COLOR_CYAN, COLOR_CYAN_DARK),
+        }
+        return color_map.get(player, (COLOR_RED, COLOR_RED_DARK))
 
     def _render_board(self, board: list[list[str]]) -> None:
         for row in range(ROWS):
@@ -323,6 +366,14 @@ class ConnectFourGUI:
                 if cell != EMPTY:
                     fill, outline = self._disc_color(cell)
                 self.canvas.itemconfigure(self.cells[row][col], fill=fill, outline=outline)
+
+    def _update_scores(self, scores: dict) -> None:
+        # scores is a mapping player->int (e.g. {'R': 1, 'Y': 0})
+        parts: list[str] = []
+        for p, val in scores.items():
+            name = COLOR_NAMES.get(p, p)
+            parts.append(f"{name}: {val}")
+        self.score_var.set("  |  ".join(parts))
 
     def _column_from_x(self, x: float) -> int | None:
         if x < PADDING or x > PADDING + COLS * CELL:
@@ -351,7 +402,7 @@ class ConnectFourGUI:
             if winner == self.network.player:
                 self.status_var.set("Vyhral si!")
             else:
-                name = "Cerveny" if winner == PLAYER_RED else "Zlty"
+                name = COLOR_NAMES.get(winner, "Neznama farba")
                 self.status_var.set(f"Prehral si. Vyhral {name}.")
         else:
             self.status_var.set("Remiza!")
@@ -364,7 +415,7 @@ class ConnectFourGUI:
         if self.network.turn == self.network.player:
             self.status_var.set("Nova hra! Si na rade — klikni na stlpec.")
         else:
-            name = "Cerveny" if self.network.turn == PLAYER_RED else "Zlty"
+            name = COLOR_NAMES.get(self.network.turn, "Neznama farba")
             self.status_var.set(f"Nova hra! Caka sa na hraca {name}...")
 
     def on_network_message(self, msg: dict) -> None:
@@ -381,7 +432,7 @@ class ConnectFourGUI:
 
         if msg_type == "WELCOME":
             player = msg.get("player")
-            label = "Cerveny" if player == PLAYER_RED else "Zlty"
+            label = COLOR_NAMES.get(player, "Neznama farba")
             self.player_var.set(f"Hras ako {label} ({player})")
             self.status_var.set(
                 f"{msg.get('message', 'Pripojeny.')} Caka sa na druheho hraca..."
@@ -391,6 +442,12 @@ class ConnectFourGUI:
         if msg_type == "STATE":
             if msg.get("board"):
                 self._render_board(msg["board"])
+
+            if msg.get("scores"):
+                try:
+                    self._update_scores(msg.get("scores", {}))
+                except Exception:
+                    pass
 
             if msg.get("game_over"):
                 self._show_game_over(msg.get("winner"))
@@ -403,7 +460,7 @@ class ConnectFourGUI:
             else:
                 self.rematch_requested = False
                 self.replay_btn.config(state="disabled")
-                name = "Cerveny" if self.network.turn == PLAYER_RED else "Zlty"
+                name = COLOR_NAMES.get(self.network.turn, "Neznama farba")
                 self.status_var.set(f"Caka sa na hraca {name}...")
             return
 
